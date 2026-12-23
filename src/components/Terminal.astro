@@ -1,0 +1,417 @@
+---
+// A small fake shell for the homepage. Its files are built from src/data/site.ts and the
+// published posts, so it never says anything the rest of the site doesn't.
+import { site, projects, experience } from '../data/site';
+import { getPosts } from '../lib/posts';
+
+const posts = (await getPosts()).filter((p) => !p.data.draft);
+
+const data = {
+  site,
+  about: [
+    `${site.name}. ${site.role}, ${site.location}.`,
+    '',
+    ...experience.map((j) => `${j.when.padEnd(15)} ${j.title}, ${j.org}`),
+  ],
+  projects: projects.map((p) => ({
+    name: p.name,
+    summary: p.summary,
+    stack: p.stack,
+    repo: p.repo ?? '',
+    writeup: p.writeup && posts.some((x) => x.id === p.writeup) ? `/writing/${p.writeup}/` : '',
+  })),
+  posts: posts.map((p) => ({ id: p.id, title: p.data.title, url: `/writing/${p.id}/` })),
+};
+---
+
+<div class="term" data-term>
+  <div class="bar">
+    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="title">{site.handle}@{site.host}: ~</span>
+    <span class="hint">try typing</span>
+  </div>
+  <div class="screen" data-screen>
+    <div class="out" data-out aria-live="polite"></div>
+    <label class="line">
+      <span class="ps"><span class="u">{site.handle}@{site.host}</span>:<span class="c" data-cwd>~</span>$</span>
+      <input data-in type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Terminal command" />
+    </label>
+  </div>
+  <div class="chips" data-chips>
+    <button type="button" data-cmd="help">help</button>
+    <button type="button" data-cmd="ls projects">ls projects</button>
+    <button type="button" data-cmd="cat about.txt">cat about.txt</button>
+    <button type="button" data-cmd="contact">contact</button>
+  </div>
+  <script type="application/json" data-term-data set:html={JSON.stringify(data)} />
+</div>
+
+<style>
+  .term {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    overflow: hidden;
+    font-family: var(--mono);
+    box-shadow: 0 24px 60px -30px #000;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+    font-size: 0.75rem;
+    color: var(--fg-dim);
+  }
+  .dots {
+    display: flex;
+    gap: 6px;
+  }
+  .dots i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--line-2);
+  }
+  .hint {
+    margin-left: auto;
+    color: var(--muted);
+  }
+  .screen {
+    height: 22rem;
+    overflow-y: auto;
+    padding: 0.9rem 1rem 1rem;
+    font-size: 0.8rem;
+    line-height: 1.6;
+    cursor: text;
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+  .out :global(div) {
+    white-space: pre-wrap;
+    word-break: break-word;
+    min-height: 1.6em;
+  }
+  .out :global(.cmd) {
+    color: var(--fg);
+  }
+  .out :global(.dim) {
+    color: var(--muted);
+  }
+  .out :global(.acc) {
+    color: var(--accent);
+  }
+  .out :global(.ok) {
+    color: var(--ok);
+  }
+  .out :global(.err) {
+    color: var(--err);
+  }
+  .out :global(.dir) {
+    color: var(--info);
+  }
+  .out :global(a) {
+    color: var(--accent);
+  }
+  .ps,
+  .out :global(.ps) {
+    color: var(--fg-dim);
+    white-space: nowrap;
+  }
+  .ps .u,
+  .out :global(.ps .u) {
+    color: var(--ok);
+  }
+  .ps .c,
+  .out :global(.ps .c) {
+    color: var(--info);
+  }
+  .line {
+    display: flex;
+    gap: 0.6ch;
+    align-items: baseline;
+  }
+  input {
+    flex: 1;
+    min-width: 0;
+    background: transparent;
+    border: 0;
+    outline: 0;
+    padding: 0;
+    color: var(--fg);
+    font: inherit;
+    caret-color: var(--accent);
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0.6rem 0.8rem;
+    border-top: 1px solid var(--line);
+  }
+  .chips button {
+    font: inherit;
+    font-size: 0.72rem;
+    color: var(--fg-dim);
+    background: transparent;
+    border: 1px solid var(--line-2);
+    border-radius: 3px;
+    padding: 0.25rem 0.5rem;
+    cursor: pointer;
+  }
+  .chips button:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+  }
+</style>
+
+<script>
+  type Data = {
+    site: { name: string; handle: string; host: string; email: string; github: string; linkedin: string };
+    about: string[];
+    projects: { name: string; summary: string; stack: string[]; repo: string; writeup: string }[];
+    posts: { id: string; title: string; url: string }[];
+  };
+
+  const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-|-$/g, '');
+
+  function init(root: HTMLElement) {
+    const data: Data = JSON.parse(root.querySelector('[data-term-data]')!.textContent!);
+    const screen = root.querySelector<HTMLElement>('[data-screen]')!;
+    const out = root.querySelector<HTMLElement>('[data-out]')!;
+    const input = root.querySelector<HTMLInputElement>('[data-in]')!;
+    const cwdEl = root.querySelector<HTMLElement>('[data-cwd]')!;
+    const { site } = data;
+
+    const projects = new Map(data.projects.map((p) => [slug(p.name), p]));
+    const posts = new Map(data.posts.map((p) => [p.id, p]));
+    const contact = [
+      `email     <a href="mailto:${esc(site.email)}">${esc(site.email)}</a>`,
+      `github    <a href="${esc(site.github)}">${esc(site.github.replace('https://', ''))}</a>`,
+      ...(site.linkedin ? [`linkedin  <a href="${esc(site.linkedin)}">${esc(site.linkedin.replace('https://', ''))}</a>`] : []),
+    ];
+    const rootFiles = ['projects/', 'writing/', 'about.txt', 'contact.txt'];
+
+    let cwd = '~';
+    const history: string[] = [];
+    let hpos = 0;
+
+    const print = (html = '', cls = '') => {
+      const d = document.createElement('div');
+      if (cls) d.className = cls;
+      d.innerHTML = html;
+      out.append(d);
+    };
+    const scroll = () => (screen.scrollTop = screen.scrollHeight);
+    const prompt = () =>
+      `<span class="ps"><span class="u">${esc(site.handle)}@${esc(site.host)}</span>:<span class="c">${esc(cwd)}</span>$</span>`;
+
+    const dirOf = (arg: string | undefined) => {
+      const a = (arg ?? '').replace(/\/$/, '').replace(/^~\/?/, '');
+      if (!a) return cwd === '~' ? '' : cwd.slice(2);
+      if (a === '..') return '';
+      return cwd === '~' ? a : a;
+    };
+
+    const ls = (arg?: string) => {
+      const d = arg ? dirOf(arg) : cwd === '~' ? '' : cwd.slice(2);
+      if (d === '') return print(rootFiles.map((f) => (f.endsWith('/') ? `<span class="dir">${f}</span>` : f)).join('   '));
+      if (d === 'projects') return print([...projects.keys()].map((k) => `<span class="dir">${k}</span>`).join('   '));
+      if (d === 'writing') return print(data.posts.length ? data.posts.map((p) => `${p.id}.md`).join('\n') : '<span class="dim">(empty, first post coming soon)</span>');
+      print(`ls: cannot access '${esc(arg ?? '')}': No such file or directory`, 'err');
+    };
+
+    const showProject = (key: string) => {
+      const p = projects.get(key)!;
+      print(`<span class="acc">${esc(p.name)}</span>`);
+      print(esc(p.summary));
+      print(`<span class="dim">stack:</span> ${esc(p.stack.join(', '))}`);
+      if (p.writeup) print(`<span class="dim">write-up:</span> <a href="${p.writeup}">${p.writeup}</a>`);
+      if (p.repo) print(`<span class="dim">source:</span> <a href="${esc(p.repo)}">${esc(p.repo.replace('https://', ''))}</a>`);
+    };
+
+    const resolve = (arg: string) => {
+      const a = arg.replace(/\/$/, '').replace(/^~\//, '');
+      const inDir = cwd === '~' ? '' : cwd.slice(2) + '/';
+      const full = a.includes('/') ? a : inDir + a;
+      const [dir, name] = full.includes('/') ? full.split('/') : ['', full];
+      return { dir, name: name.replace(/\.md$/, '') };
+    };
+
+    const commands: Record<string, (args: string[]) => void> = {
+      help: () => {
+        print('<span class="dim">available commands</span>');
+        print(
+          [
+            ['ls [dir]', 'list files'],
+            ['cd <dir>', 'change directory'],
+            ['cat <file>', 'print a file'],
+            ['open <name>', 'open a project or post'],
+            ['whoami', 'who is this'],
+            ['contact', 'how to reach me'],
+            ['clear', 'clear the screen'],
+          ]
+            .map(([c, d]) => `  <span class="acc">${esc(c.padEnd(13))}</span>${d}`)
+            .join('\n'),
+        );
+      },
+      whoami: () => print(`${esc(site.name)}, ${esc(data.about[0].split('. ')[1] ?? '')}`),
+      ls: (a) => ls(a[0]),
+      pwd: () => print(cwd === '~' ? '/home/kr' : `/home/kr/${cwd.slice(2)}`),
+      cd: (a) => {
+        const d = dirOf(a[0]);
+        if (d === '' || d === 'projects' || d === 'writing') {
+          cwd = d ? `~/${d}` : '~';
+          cwdEl.textContent = cwd;
+          return;
+        }
+        if (projects.has(slug(d.replace(/^projects\//, '')))) return print(`cd: not a directory, try: open ${esc(d)}`, 'err');
+        print(`cd: no such directory: ${esc(a[0] ?? '')}`, 'err');
+      },
+      cat: (a) => {
+        if (!a[0]) return print('usage: cat <file>', 'dim');
+        const { dir, name } = resolve(a[0]);
+        if (dir === '' && name === 'about.txt') return data.about.forEach((l) => print(esc(l)));
+        if (dir === '' && name === 'contact.txt') return contact.forEach((l) => print(l));
+        if ((dir === 'projects' || dir === '') && projects.has(slug(name))) return showProject(slug(name));
+        if ((dir === 'writing' || dir === '') && posts.has(name)) {
+          const p = posts.get(name)!;
+          return print(`${esc(p.title)}\n<span class="dim">read it:</span> <a href="${p.url}">${p.url}</a>`);
+        }
+        if (['projects', 'writing'].includes(name)) return print(`cat: ${esc(name)}: Is a directory`, 'err');
+        print(`cat: ${esc(a[0])}: No such file or directory`, 'err');
+      },
+      open: (a) => {
+        if (!a[0]) return print('usage: open <project|post>', 'dim');
+        const { name } = resolve(a[0]);
+        const p = projects.get(slug(name));
+        const post = posts.get(name);
+        const url = post?.url ?? p?.writeup ?? p?.repo;
+        if (!url) {
+          if (name === 'writing') return go('/writing/');
+          return print(`open: ${esc(a[0])}: not found. try: ls projects`, 'err');
+        }
+        go(url);
+      },
+      contact: () => contact.forEach((l) => print(l)),
+      clear: () => (out.innerHTML = ''),
+      echo: (a) => print(esc(a.join(' '))),
+      sudo: () => print('kr is not in the sudoers file. This incident will be reported.', 'err'),
+      exit: () => print('there is no escape. try: open writing', 'dim'),
+      rm: () => print('rm: permission denied (nice try)', 'err'),
+    };
+
+    function go(url: string) {
+      print(`<span class="dim">opening ${esc(url)} ...</span>`);
+      setTimeout(() => (url.startsWith('http') ? window.open(url, '_blank', 'noopener') : (location.href = url)), 350);
+    }
+
+    const run = (raw: string, echo = true) => {
+      const line = raw.trim();
+      if (echo) print(`${prompt()} <span class="cmd">${esc(raw)}</span>`);
+      if (line) {
+        history.push(line);
+        hpos = history.length;
+        const [cmd, ...args] = line.split(/\s+/);
+        const fn = commands[cmd.toLowerCase()];
+        if (fn) fn(args);
+        else print(`${esc(cmd)}: command not found. type <span class="acc">help</span>`, 'err');
+      }
+      scroll();
+    };
+
+    const complete = () => {
+      const v = input.value;
+      const parts = v.split(/\s+/);
+      const last = parts[parts.length - 1];
+      let pool: string[];
+      if (parts.length === 1) pool = Object.keys(commands);
+      else {
+        const d = last.includes('/') ? last.split('/')[0] : cwd === '~' ? '' : cwd.slice(2);
+        const prefix = last.includes('/') ? d + '/' : '';
+        const names =
+          d === 'projects' ? [...projects.keys()] : d === 'writing' ? data.posts.map((p) => p.id + '.md') : [...rootFiles, ...projects.keys()];
+        pool = names.map((n) => prefix + n);
+      }
+      const hits = pool.filter((n) => n.startsWith(last));
+      if (hits.length === 1) {
+        parts[parts.length - 1] = hits[0];
+        input.value = parts.join(' ') + (hits[0].endsWith('/') ? '' : ' ');
+      } else if (hits.length > 1) {
+        print(`${prompt()} <span class="cmd">${esc(v)}</span>`);
+        print(hits.join('   '), 'dim');
+        scroll();
+      }
+    };
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        run(input.value);
+        input.value = '';
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        complete();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (hpos > 0) input.value = history[--hpos];
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        hpos = Math.min(history.length, hpos + 1);
+        input.value = history[hpos] ?? '';
+      } else if (e.key === 'l' && e.ctrlKey) {
+        e.preventDefault();
+        out.innerHTML = '';
+      }
+    });
+    screen.addEventListener('click', () => {
+      if (!window.getSelection()?.toString()) input.focus({ preventScroll: true });
+    });
+    root.querySelectorAll<HTMLButtonElement>('[data-cmd]').forEach((b) =>
+      b.addEventListener('click', () => {
+        run(b.dataset.cmd!);
+        input.focus({ preventScroll: true });
+      }),
+    );
+
+    // Intro: type `whoami` and `ls` so the box shows what it does before anyone touches it.
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const intro = ['whoami', 'ls'];
+    print('<span class="dim">last login: ' + new Date().toDateString() + ' on ttys001</span>');
+    if (reduced) {
+      intro.forEach((c) => run(c));
+      print('<span class="dim">type <span class="acc">help</span> to see what you can do</span>');
+      return;
+    }
+    let ci = 0;
+    const typeNext = () => {
+      if (ci >= intro.length || document.activeElement === input) {
+        print('<span class="dim">type <span class="acc">help</span> to see what you can do</span>');
+        scroll();
+        return;
+      }
+      const cmd = intro[ci++];
+      let i = 0;
+      const tick = () => {
+        if (document.activeElement === input) {
+          input.value = '';
+          return typeNext();
+        }
+        input.value = cmd.slice(0, ++i);
+        if (i < cmd.length) setTimeout(tick, 70 + Math.random() * 60);
+        else
+          setTimeout(() => {
+            input.value = '';
+            run(cmd);
+            setTimeout(typeNext, 650);
+          }, 280);
+      };
+      setTimeout(tick, 500);
+    };
+    typeNext();
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-term]').forEach(init);
+</script>

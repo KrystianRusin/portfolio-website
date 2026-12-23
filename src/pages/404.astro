@@ -1,0 +1,21 @@
+---
+import Base from '../layouts/Base.astro';
+---
+
+<Base title="Not found">
+  <section class="wrap nf mono">
+    <p><span class="accent">$</span> cd {Astro.url.pathname}</p>
+    <p class="err">bash: cd: {Astro.url.pathname}: No such file or directory</p>
+    <p><a href="/">cd ~</a></p>
+  </section>
+</Base>
+
+<style>
+  .nf {
+    padding-top: 6rem;
+    font-size: 0.95rem;
+  }
+  .err {
+    color: var(--err);
+  }
+</style>

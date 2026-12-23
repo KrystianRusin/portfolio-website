@@ -1,0 +1,36 @@
+---
+import Base from '../../layouts/Base.astro';
+import PostList from '../../components/PostList.astro';
+import { getPosts } from '../../lib/posts';
+
+const posts = await getPosts();
+---
+
+<Base title="Writing" description="Write-ups of things I've built: design decisions, failures and what fixed them.">
+  <section class="wrap head">
+    <h1 class="prompt">ls -t ~/writing</h1>
+    <p class="lede">
+      Write-ups of things I've built: why they're shaped the way they are, what broke, and what fixed it.
+      <a href="/rss.xml" class="mono">rss</a>
+    </p>
+  </section>
+  <section class="wrap">
+    {posts.length ? <PostList posts={posts} /> : <p class="mono muted">nothing here yet.</p>}
+  </section>
+</Base>
+
+<style>
+  .head {
+    padding-top: 4rem;
+    margin-bottom: 2rem;
+  }
+  .lede {
+    color: var(--fg-dim);
+    max-width: var(--prose);
+    margin: 0;
+  }
+  .lede a {
+    font-size: 0.85rem;
+    margin-left: 0.4rem;
+  }
+</style>

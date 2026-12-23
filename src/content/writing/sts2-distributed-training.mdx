@@ -1,0 +1,123 @@
+---
+title: "Slay the Spire 2 RL"
+description: "How and why I built a distributed training system to teach a RL algorithm to play Slay The Spire 2"
+date: 2026-12-21
+tags: [reinforcement-learning, go, distributed-systems]
+draft: true
+---
+
+import Pipeline from '../../components/Pipeline.astro';
+
+Back in 2024, in the middle of the AI boom I watched a YouTube video. This video was something along the lines of "Teaching an AI to Rocket Jump in TF2".
+In this video, the creator went through the process of developing and training a reinforcement learning algorithm to accomplish a non-trivial task (Rocket Jumping). 
+While watching this, I was fascinated by the idea of making a computer actually learn to act in an environment, given only guidelines. 
+
+It felt different from the traditional machine learning projects everyone sees: the image classifiers, digit recognizers, and spam filters that fill everyone's GitHub after a university ML course (nothing wrong with these, I've done them too). Those all learn from a dataset where someone has already labelled the right answers. This was different. Nobody told the AI how to rocket jump. It was given guidelines, and it just tried things, failing over and over, getting ever so slightly closer to its goal.
+
+I wanted to see if I could do something similar. Now I didn't want to copy this idea, I wanted this to be my own project, end to end. So I picked a game I already knew well: Slay The Spire.
+For those who don't know what Slay The Spire is: It's a turn-based, deck building roguelite where every run is different. I highly recommend the game to anyone looking to kill a couple hours.
+
+This game lends itself very well to a reinforcement learning environment. It's turn-based, so there's no aiming or reflex requirements, only decisions and strategy. Every run is different
+so there's no single solution for the AI to memorize. It has to actually learn how to play. So I set off with the goal to at least get an AI to play the game.
+
+## The first version
+
+Having zero experience with reinforcement learning, I needed a place to start. Thanks to the help of wonderful guides and creators on YouTube I was successfully able to get an RL algorithm to learn Cart Pole!
+This was also my intro to using OpenAI Gym. With this massive achievement under my belt, I was ready to begin my project! Surely a game with hundreds of cards, relics and enemies couldn't be much more complicated than balancing a stick!
+
+### Talking to the game
+
+The first hurdle was actually getting some sort of communication with the game. I came across the [CommunicationMod](https://github.com/ForgottenArbiter/CommunicationMod) which lets an outside program play the game.
+The mod sends the game_state as JSON and reads back commands like "play card 1 on enemy 0". It talks over stdin/stdout, so I wrote a small middleman script that relayed everything over a TCP socket to my python training code.
+
+### Turning the game into numbers
+
+Once this was figured out, I had to figure out how to actually represent the game in an environment. An environment lets the AI see the game state, pick an action and get a reward. The AI
+only understands numbers, so I wrote my own tokenizer. This was a set of hard coded lists that contained every card name, monster ID, enemy intent, powers, relics and so on. Each entry got a number based on where it sat in its list,
+and that number is what the model saw.
+
+Someone who knows what they're doing can probably see the issue with this. A neural network treats every input as an amount, where bigger means more. That's fine for HP or energy, but a card's number was just a name tag.
+If Bash was card 12 and Bludgeon was card 13, the neural network assumed they were nearly the same thing. Card 200 is not 100x more than Card 2, that doesn't mean anything. The proper fix is an embedding, where each card gets its own set of learned values
+and the network works out for itself which cards are alike. I didn't know that yet.
+
+### Choosing an action and Rewards
+
+Next, the AI needed a way to actually do things, and to know what it was allowed to do in any given game state. I made a list of every possible command it could send: "play card 3 on enemy 1", "use potion 0", "end turn" and so on. That came out to 141 actions in total. Each step, the AI picked one of them, and that command was sent to the game.
+
+The problem is that most of the actions are not valid at any given moment. You can't just play the seventh card when you're at the shop, and you can't pick option 5 on a screen with only 3 choices. So I had to tell the AI which moves were legal each step.
+This became a recurring theme of this project.
+
+Then came the reward, the part that tells the AI what's good and what's bad. My approach was simple: if something seemed good, reward it. Killing a monster? Points. Picking up a relic? Points.
+Adding a rare card to the deck? More points than a common one. Every time I watched it play and thought "it should do more of that", I added another reward. 
+
+The issue with this is that the AI doesn't care about winning. It just wants to make the number go up, and it will find the easiest way to make that happen.
+
+And it did. At one point it figured out it could bounce between two screens forever, racking up points without ever entering a fight, because I had given it a small reward for pressing the continue button... 
+
+I spent a lot of time patching up loopholes one at a time with band-aid solutions.
+
+### Choosing a network
+
+I started with DQN, which learns a guess at how much reward each action will lead to and picks the highest. The problem is that it learns from its own guesses, and early on those guesses are garbage, so it's learning garbage from garbage. So I switched to PPO. Instead of guessing a score for each action, it learns the odds of picking each one, and nudges those odds up or down depending on whether a move went better or worse than expected. Using MaskablePPO, I could set the odds of invalid actions to zero, and it learned noticeably faster after that.
+
+### Running more games at once
+
+The game was slow. One instance meant one stream of experience, and the AI needed a lot of experience. So I tried running multiple copies of Slay the Spire at the same time, each with its own middleman script, all feeding into one trainer.
+
+Getting multiple games running at once was its own problem. At first with DRM... (I owned the game through steam, and steam only allows 1 copy to run at once), but then with other concurrency issues. I ran into a deadlock, where the trainer was waiting for the game and the game was waiting for the trainer (my fix was adding timeouts, another bandaid). I ran into tensor mismatch issues, and hardware limitations to name a few.
+
+But despite all of this, by storing some training metrics, I had some evidence that the model was learning and so my initial goal was complete. 
+## Coming back to it
+
+{/*
+  Sep 2026. Getting the old code running again, and the bugs you found in it
+  (deck missing from the observation, wrong action mask, messages cut in half).
+  The game was too slow: under 1 decision/s, waiting on animations.
+*/}
+
+## Splitting it into actors, a coordinator and a learner
+
+{/*
+  Nov 2026. Why you split playing (CPU) from training (GPU).
+  Why a separate Go coordinator, and what it does: rounds, weights, rejecting stale data.
+  The animated panel fits here.
+*/}
+
+<Pipeline />
+
+## Switching to Slay the Spire 2
+
+{/*
+  sts2-cli: ~170 decisions/s vs 4.5, 65 MB vs 840 MB.
+  Rewriting the environment: one policy, all five characters, 148 masked actions.
+*/}
+
+## Getting it to actually learn
+
+{/*
+  The MLP plateau around 25%, even at 27M parameters.
+  The attention network breaking through it.
+  Reward bugs you found by watching it play, and the act 2 event loop eating 40% of training data.
+*/}
+
+## Surviving crashes
+
+{/*
+  Pick 1-2 failures you can explain well, e.g. a dead actor stalling the round
+  (fixed with heartbeats and leases), or a coordinator restart losing a round
+  (fixed by saving rollouts to disk).
+*/}
+
+## The timeouts were hiding wins
+
+{/*
+  Optional, but it's the best single story: host crashes on boss kills,
+  fixing them in the fork, act 3 numbers dropping because runs had been skipping a boss.
+*/}
+
+## Where it is now
+
+{/*
+  Current numbers (20 actors, ~320 decisions/s, 1M+ games, first boss 25% to 80%).
+  What's next.
+*/}

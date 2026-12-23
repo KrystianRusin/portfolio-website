@@ -1,0 +1,538 @@
+---
+// Animated sketch of the sts2-rl training loop: actors -> Go coordinator -> learner.
+// It's a simulation that mimics the real protocol (rounds, acks, leases), not live data.
+---
+
+<figure class="pipe" data-pipeline>
+  <div class="bar">
+    <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+    <span class="title">sts2-rl / training loop</span>
+    <span class="sim">simulated</span>
+  </div>
+  <canvas
+    role="img"
+    aria-label="Animated diagram: game actors send rollouts to a Go coordinator, which hands each full round to a learner. The learner trains, checkpoints and publishes new weights back to the actors."
+  ></canvas>
+  <div class="stats mono" aria-hidden="true">
+    <span><b data-s="live">8/8</b> actors live</span>
+    <span>weights <b data-s="ver">v412</b></span>
+    <span><b data-s="rounds">0</b> rounds</span>
+    <span><b data-s="steps">0</b> steps</span>
+  </div>
+  <ol class="log mono" aria-hidden="true" data-log></ol>
+</figure>
+
+<style>
+  .pipe {
+    margin: 2rem 0;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px #00000040,
+      0 24px 60px -30px #000;
+  }
+  .bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.55rem 0.8rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel-2);
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .dots {
+    display: flex;
+    gap: 6px;
+  }
+  .dots i {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--line-2);
+  }
+  .title {
+    color: var(--fg-dim);
+  }
+  .sim {
+    margin-left: auto;
+    border: 1px solid var(--line-2);
+    border-radius: 3px;
+    padding: 0.1rem 0.4rem;
+  }
+  .pipe canvas {
+    display: block;
+    border: 0;
+    border-radius: 0;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem 1.25rem;
+    padding: 0.6rem 0.9rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+  .stats b {
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .pipe .log {
+    list-style: none;
+    margin: 0;
+    padding: 0.6rem 0.9rem 0.75rem;
+    border-top: 1px solid var(--line);
+    background: #0a0c0d;
+    font-size: 0.72rem;
+    line-height: 1.6;
+    height: calc(0.72rem * 1.6 * 5 + 1.35rem);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .pipe .log :global(li) {
+    margin: 0;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--fg-dim);
+  }
+  .log :global(.t) {
+    color: #5b645f;
+  }
+  .log :global(.coord) {
+    color: var(--info);
+  }
+  .log :global(.learner) {
+    color: var(--accent);
+  }
+  .log :global(.warn) {
+    color: var(--err);
+  }
+  .log :global(.okc) {
+    color: var(--ok);
+  }
+  @media (max-width: 560px) {
+    canvas {
+      aspect-ratio: 4 / 3.4;
+    }
+  }
+</style>
+
+<script>
+  type Pt = { x: number; y: number };
+  type Box = { x: number; y: number; w: number; h: number };
+  type ActorState = 'playing' | 'sent' | 'down' | 'syncing';
+  type Actor = { id: number; state: ActorState; t: number; dur: number; ver: number; box: Box; fail: number };
+  type Packet = { a: Pt; b: Pt; t: number; dur: number; color: string; size: number; done: () => void };
+
+  const C = {
+    line: '#242a2e',
+    line2: '#323a3f',
+    panel: '#111416',
+    panel2: '#161a1d',
+    fg: '#d9dedb',
+    dim: '#aab3ae',
+    muted: '#7d8782',
+    accent: '#f2a93b',
+    ok: '#72d08f',
+    err: '#e86b5f',
+    info: '#7fb4e0',
+  };
+
+  const rand = (a: number, b: number) => a + Math.random() * (b - a);
+  const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+
+  class Sim {
+    root: HTMLElement;
+    cv: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+    logEl: HTMLOListElement;
+    stat: Record<string, HTMLElement>;
+    W = 0;
+    H = 0;
+    fs = 11;
+    n = 8;
+    actors: Actor[] = [];
+    packets: Packet[] = [];
+    coord: Box = { x: 0, y: 0, w: 0, h: 0 };
+    learn: Box = { x: 0, y: 0, w: 0, h: 0 };
+    ver = 412;
+    got = 0;
+    rounds = 0;
+    steps = 0;
+    learner: { state: 'idle' | 'recv' | 'train' | 'ckpt'; t: number; recv: number } = { state: 'idle', t: 0, recv: 0 };
+    downThisRound = false;
+    running = false;
+    last = 0;
+
+    constructor(root: HTMLElement) {
+      this.root = root;
+      this.cv = root.querySelector('canvas')!;
+      this.ctx = this.cv.getContext('2d')!;
+      this.logEl = root.querySelector('[data-log]')!;
+      this.stat = {};
+      root.querySelectorAll<HTMLElement>('[data-s]').forEach((el) => (this.stat[el.dataset.s!] = el));
+      this.layout();
+      this.n = this.W < 520 ? 6 : 8;
+      for (let i = 0; i < this.n; i++) this.actors.push(this.newActor(i));
+      this.layoutActors();
+      this.log('coord', 'listening :50051 (ActorAPI, LearnerAPI)');
+      this.log('learner', `resumed run sts2-ppo at v${this.ver}`);
+      this.log('coord', `${this.n} actors registered · round size ${this.n}`);
+      new ResizeObserver(() => {
+        this.layout();
+        this.layoutActors();
+        this.draw();
+      }).observe(this.cv);
+    }
+
+    newActor(id: number): Actor {
+      return { id, state: 'playing', t: 0, dur: rand(2.2, 4.8), ver: this.ver, box: { x: 0, y: 0, w: 0, h: 0 }, fail: -1 };
+    }
+
+    layout() {
+      const r = this.cv.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.W = r.width;
+      this.H = r.height;
+      this.cv.width = Math.round(r.width * dpr);
+      this.cv.height = Math.round(r.height * dpr);
+      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      this.fs = Math.max(9.5, Math.min(13, this.W / 46));
+      const W = this.W, H = this.H;
+      const narrow = W < 520;
+      this.coord = { x: W * (narrow ? 0.41 : 0.42), y: H * 0.24, w: W * (narrow ? 0.29 : 0.25), h: H * 0.52 };
+      this.learn = { x: W * (narrow ? 0.73 : 0.735), y: H * 0.3, w: W * (narrow ? 0.25 : 0.235), h: H * 0.4 };
+    }
+
+    layoutActors() {
+      const pad = this.H * 0.05;
+      const gap = this.H * 0.022;
+      const h = (this.H - pad * 2 - gap * (this.n - 1)) / this.n;
+      const narrow = this.W < 520;
+      this.actors.forEach((a, i) => {
+        a.box = { x: this.W * 0.03, y: pad + i * (h + gap), w: this.W * (narrow ? 0.3 : 0.29), h };
+      });
+    }
+
+    // ---------- protocol ----------
+    live() {
+      return this.actors.filter((a) => a.state !== 'down');
+    }
+
+    roundSize() {
+      return this.actors.filter((a) => a.state !== 'down').length;
+    }
+
+    actorOut(a: Actor): Pt {
+      return { x: a.box.x + a.box.w, y: a.box.y + a.box.h / 2 };
+    }
+    coordIn(i: number): Pt {
+      const slots = this.n + 1;
+      return { x: this.coord.x, y: this.coord.y + (this.coord.h * (i + 1)) / slots };
+    }
+    coordOut(): Pt {
+      return { x: this.coord.x + this.coord.w, y: this.coord.y + this.coord.h / 2 };
+    }
+    learnIn(): Pt {
+      return { x: this.learn.x, y: this.learn.y + this.learn.h / 2 };
+    }
+
+    send(a: Pt, b: Pt, color: string, dur: number, done: () => void, size = 5) {
+      this.packets.push({ a, b, t: 0, dur, color, size, done });
+    }
+
+    maybeFail() {
+      // Roughly one round in four, an actor dies mid-game and its lease expires.
+      if (this.downThisRound || this.actors.some((a) => a.state === 'down') || Math.random() > 0.28) return;
+      const cands = this.actors.filter((a) => a.state === 'playing');
+      if (!cands.length) return;
+      const a = cands[Math.floor(Math.random() * cands.length)];
+      a.fail = rand(0.25, 0.75) * a.dur;
+      this.downThisRound = true;
+    }
+
+    submit(a: Actor) {
+      a.state = 'sent';
+      this.steps += Math.round(a.dur * 170);
+      this.send(this.actorOut(a), this.coordIn(a.id), C.accent, 0.7, () => {
+        this.got++;
+        this.checkRound();
+      });
+    }
+
+    checkRound() {
+      if (this.learner.state !== 'idle') return;
+      const size = this.roundSize();
+      if (this.got < size || size === 0) return;
+      this.log('coord', `round v${this.ver} full ${this.got}/${size} → streaming to learner`);
+      this.learner = { state: 'recv', t: 0, recv: 0 };
+      const chunks = 4;
+      for (let i = 0; i < chunks; i++) {
+        setTimeout(() => {
+          this.send(this.coordOut(), this.learnIn(), C.accent, 0.55, () => {
+            this.learner.recv++;
+            if (this.learner.recv === chunks) this.learner = { state: 'train', t: 0, recv: chunks };
+          });
+        }, i * 140);
+      }
+    }
+
+    publish() {
+      const next = this.ver + 1;
+      const kl = rand(0.019, 0.034).toFixed(3);
+      this.log('learner', `v${next} trained · kl ${kl} · checkpoint saved · ack`);
+      this.send(this.learnIn(), this.coordOut(), C.ok, 0.6, () => {
+        this.ver = next;
+        this.got = 0;
+        this.rounds++;
+        this.downThisRound = false;
+        this.learner.state = 'idle';
+        // A dead actor comes back for the next version.
+        for (const a of this.actors) {
+          if (a.state === 'down') {
+            a.state = 'syncing';
+            this.log('okc', `actor-${a.id} restarted · registered · joins at v${next}`);
+          }
+        }
+        this.log('coord', `published v${next} → ${this.live().length} actors`);
+        for (const a of this.actors) {
+          a.state = 'syncing';
+          this.send(this.coordIn(a.id), this.actorOut(a), C.ok, 0.6, () => {
+            a.ver = this.ver;
+            a.state = 'playing';
+            a.t = 0;
+            a.dur = rand(2.2, 4.8);
+            a.fail = -1;
+          }, 4);
+        }
+        setTimeout(() => this.maybeFail(), 900);
+      }, 6);
+    }
+
+    step(dt: number) {
+      for (const a of this.actors) {
+        if (a.state === 'playing') {
+          a.t += dt;
+          if (a.fail >= 0 && a.t >= a.fail) {
+            a.state = 'down';
+            a.fail = -1;
+            this.log('warn', `actor-${a.id} missed heartbeats · lease expired (30s) · round size ${this.roundSize()}`);
+            this.checkRound();
+          } else if (a.t >= a.dur) {
+            this.submit(a);
+          }
+        }
+      }
+      if (this.learner.state === 'train') {
+        this.learner.t += dt;
+        if (this.learner.t >= 2.4) {
+          this.learner.state = 'ckpt';
+          this.publish();
+        }
+      }
+      for (const p of this.packets) p.t += dt / p.dur;
+      const arrived = this.packets.filter((p) => p.t >= 1);
+      this.packets = this.packets.filter((p) => p.t < 1);
+      arrived.forEach((p) => p.done());
+      this.renderStats();
+    }
+
+    // ---------- drawing ----------
+    box(b: Box, stroke: string, fill = C.panel2) {
+      const c = this.ctx;
+      c.fillStyle = fill;
+      c.strokeStyle = stroke;
+      c.lineWidth = 1;
+      c.beginPath();
+      c.roundRect(Math.round(b.x) + 0.5, Math.round(b.y) + 0.5, Math.round(b.w), Math.round(b.h), 4);
+      c.fill();
+      c.stroke();
+    }
+
+    text(s: string, x: number, y: number, color: string, size = this.fs, weight = 400, align: CanvasTextAlign = 'left') {
+      const c = this.ctx;
+      c.font = `${weight} ${size}px "IBM Plex Mono", ui-monospace, monospace`;
+      c.fillStyle = color;
+      c.textAlign = align;
+      c.textBaseline = 'middle';
+      c.fillText(s, x, y);
+    }
+
+    bar(x: number, y: number, w: number, h: number, frac: number, color: string) {
+      const c = this.ctx;
+      c.fillStyle = C.line;
+      c.fillRect(x, y, w, h);
+      c.fillStyle = color;
+      c.fillRect(x, y, w * Math.max(0, Math.min(1, frac)), h);
+    }
+
+    draw() {
+      const c = this.ctx;
+      const fs = this.fs;
+      c.clearRect(0, 0, this.W, this.H);
+
+      // wires
+      c.lineWidth = 1;
+      for (const a of this.actors) {
+        const p = this.actorOut(a);
+        const q = this.coordIn(a.id);
+        c.strokeStyle = a.state === 'down' ? '#e86b5f30' : C.line;
+        c.beginPath();
+        c.moveTo(p.x, p.y);
+        c.bezierCurveTo((p.x + q.x) / 2, p.y, (p.x + q.x) / 2, q.y, q.x, q.y);
+        c.stroke();
+      }
+      c.strokeStyle = C.line2;
+      c.beginPath();
+      c.moveTo(this.coordOut().x, this.coordOut().y);
+      c.lineTo(this.learnIn().x, this.learnIn().y);
+      c.stroke();
+
+      // actors
+      for (const a of this.actors) {
+        const b = a.box;
+        const down = a.state === 'down';
+        this.box(b, down ? C.err : a.state === 'sent' ? C.line2 : C.line);
+        const midY = b.y + b.h * (b.h > 26 ? 0.36 : 0.5);
+        const dot = down ? C.err : a.state === 'playing' ? C.ok : a.state === 'sent' ? C.accent : C.info;
+        c.fillStyle = dot;
+        c.beginPath();
+        c.arc(b.x + fs * 0.9, midY, fs * 0.26, 0, Math.PI * 2);
+        c.fill();
+        this.text(`actor-${a.id}`, b.x + fs * 1.6, midY, down ? C.err : C.fg, fs * 0.92);
+        const right = down ? 'down' : a.state === 'sent' ? 'sent' : a.state === 'syncing' ? 'sync' : `v${a.ver}`;
+        this.text(right, b.x + b.w - fs * 0.7, midY, down ? C.err : C.muted, fs * 0.85, 400, 'right');
+        if (b.h > 26) {
+          const frac = a.state === 'playing' ? a.t / a.dur : a.state === 'sent' ? 1 : 0;
+          this.bar(b.x + fs * 0.7, b.y + b.h * 0.72, b.w - fs * 1.4, 2, frac, down ? C.err : a.state === 'sent' ? C.accent : C.ok);
+        }
+      }
+
+      // coordinator
+      const k = this.coord;
+      const size = this.roundSize();
+      this.box(k, C.info);
+      const kx = k.x + fs * 0.9;
+      this.text('coordinator', kx, k.y + fs * 1.4, C.info, fs, 600);
+      this.text('go · grpc', kx, k.y + fs * 2.7, C.muted, fs * 0.85);
+      this.text(`round v${this.ver}`, kx, k.y + k.h * 0.46, C.fg, fs * 0.95);
+      this.text(`rollouts ${this.got}/${size}`, kx, k.y + k.h * 0.46 + fs * 1.4, C.dim, fs * 0.9);
+      const cells = this.n;
+      const cw = (k.w - fs * 1.8) / cells;
+      for (let i = 0; i < cells; i++) {
+        const filled = i < this.got;
+        const dead = i >= size;
+        c.fillStyle = filled ? C.accent : dead ? '#e86b5f40' : C.line2;
+        c.fillRect(kx + i * cw, k.y + k.h - fs * 1.6, cw - 2, fs * 0.6);
+      }
+
+      // learner
+      const l = this.learn;
+      const L = this.learner;
+      const lc = L.state === 'train' ? C.accent : L.state === 'idle' ? C.line2 : C.accent;
+      this.box(l, lc);
+      const lx = l.x + fs * 0.9;
+      this.text('learner', lx, l.y + fs * 1.4, C.accent, fs, 600);
+      this.text('pytorch · gpu', lx, l.y + fs * 2.7, C.muted, fs * 0.85);
+      let status = 'waiting';
+      let frac = 0;
+      if (L.state === 'recv') {
+        status = `receiving ${L.recv}/4`;
+        frac = L.recv / 4;
+      } else if (L.state === 'train') {
+        const epoch = Math.min(4, 1 + Math.floor((L.t / 2.4) * 4));
+        status = `ppo epoch ${epoch}/4`;
+        frac = L.t / 2.4;
+      } else if (L.state === 'ckpt') {
+        status = 'checkpoint · publish';
+        frac = 1;
+      }
+      this.text(status, lx, l.y + l.h * 0.62, L.state === 'idle' ? C.muted : C.fg, fs * 0.88);
+      this.bar(lx, l.y + l.h - fs * 1.3, l.w - fs * 1.8, 2, frac, C.accent);
+
+      // packets
+      for (const p of this.packets) {
+        const t = ease(Math.min(1, p.t));
+        const x = p.a.x + (p.b.x - p.a.x) * t;
+        const y = p.a.y + (p.b.y - p.a.y) * t;
+        c.fillStyle = p.color;
+        c.shadowColor = p.color;
+        c.shadowBlur = 8;
+        c.fillRect(x - p.size / 2, y - p.size / 2, p.size, p.size);
+        c.shadowBlur = 0;
+      }
+    }
+
+    renderStats() {
+      const s = this.stat;
+      s.live.textContent = `${this.roundSize()}/${this.n}`;
+      s.ver.textContent = `v${this.ver}`;
+      s.rounds.textContent = String(this.rounds);
+      s.steps.textContent = this.steps.toLocaleString('en-US');
+    }
+
+    log(kind: string, msg: string) {
+      const li = document.createElement('li');
+      const t = new Date().toTimeString().slice(0, 8);
+      const who = kind === 'learner' ? 'learner' : kind === 'coord' ? 'coord' : kind === 'warn' ? 'coord' : 'coord';
+      li.innerHTML = `<span class="t">${t}</span> <span class="${kind === 'okc' ? 'okc' : kind}">[${who}]</span> `;
+      li.append(msg);
+      this.logEl.append(li);
+      while (this.logEl.children.length > 5) this.logEl.firstElementChild!.remove();
+    }
+
+    loop = (now: number) => {
+      if (!this.running) return;
+      const dt = Math.min(0.05, (now - this.last) / 1000 || 0);
+      this.last = now;
+      this.step(dt);
+      this.draw();
+      requestAnimationFrame(this.loop);
+    };
+
+    start() {
+      if (this.running) return;
+      this.running = true;
+      this.last = performance.now();
+      requestAnimationFrame(this.loop);
+    }
+    stop() {
+      this.running = false;
+    }
+  }
+
+  async function init() {
+    const root = document.querySelector<HTMLElement>('[data-pipeline]');
+    if (!root) return;
+    await document.fonts?.ready;
+    const sim = new Sim(root);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      // Still frame: play a few seconds of simulated time without animating.
+      for (let i = 0; i < 260; i++) sim.step(0.05);
+      sim.draw();
+      return;
+    }
+    sim.maybeFail();
+    let onScreen = true;
+    const sync = () => (onScreen && !document.hidden ? sim.start() : sim.stop());
+    new IntersectionObserver(([e]) => {
+      onScreen = e.isIntersecting;
+      sync();
+    }).observe(root);
+    document.addEventListener('visibilitychange', sync);
+    sync();
+  }
+
+  init();
+</script>

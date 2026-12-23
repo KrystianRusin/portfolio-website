@@ -1,0 +1,270 @@
+---
+import { render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import { getPosts, readingMinutes, isoDate, type Post } from '../../lib/posts';
+
+export async function getStaticPaths() {
+  const posts = await getPosts();
+  return posts.map((post, i) => ({
+    params: { slug: post.id },
+    props: { post, newer: posts[i - 1], older: posts[i + 1] },
+  }));
+}
+
+interface Props {
+  post: Post;
+  newer?: Post;
+  older?: Post;
+}
+
+const { post, newer, older } = Astro.props;
+const { Content, headings } = await render(post);
+const toc = headings.filter((h) => h.depth === 2);
+---
+
+<Base title={post.data.title} description={post.data.description} type="article">
+  <article class="wrap post">
+    <header class="post-head">
+      <p class="crumbs mono"><a href="/writing/">~/writing</a> <span class="muted">/ {post.id}.md</span></p>
+      <h1>{post.data.title}</h1>
+      <p class="desc">{post.data.description}</p>
+      <p class="meta mono">
+        <time datetime={post.data.date.toISOString()}>{isoDate(post.data.date)}</time>
+        {post.data.updated && <span>updated {isoDate(post.data.updated)}</span>}
+        <span>{readingMinutes(post)} min read</span>
+        {post.data.tags.map((t) => <span class="tag">{t}</span>)}
+        {post.data.draft && <span class="draft">draft: not published</span>}
+      </p>
+    </header>
+
+    <div class="layout">
+      {
+        toc.length > 2 && (
+          <aside class="toc mono" aria-label="Contents">
+            <p class="toc-h">contents</p>
+            <ol>
+              {toc.map((h) => (
+                <li>
+                  <a href={`#${h.slug}`}>{h.text}</a>
+                </li>
+              ))}
+            </ol>
+          </aside>
+        )
+      }
+      <div class="prose">
+        <Content />
+      </div>
+    </div>
+
+    <nav class="pager mono" aria-label="More posts">
+      {older ? <a href={`/writing/${older.id}/`}>← {older.data.title}</a> : <span />}
+      {newer && <a class="newer" href={`/writing/${newer.id}/`}>{newer.data.title} →</a>}
+    </nav>
+  </article>
+</Base>
+
+<style>
+  .post-head {
+    max-width: var(--prose);
+    margin: 0 auto;
+    padding-top: 4rem;
+    padding-bottom: 2rem;
+    border-bottom: 1px dashed var(--line-2);
+  }
+  .crumbs {
+    font-size: 0.8rem;
+    margin: 0 0 1.25rem;
+  }
+  h1 {
+    font-family: var(--mono);
+    font-weight: 600;
+    font-size: clamp(1.8rem, 4vw, 2.5rem);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    margin: 0 0 1rem;
+  }
+  .desc {
+    font-size: 1.1rem;
+    color: var(--fg-dim);
+    margin: 0 0 1.25rem;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin: 0;
+  }
+  .draft {
+    color: var(--err);
+  }
+
+  .layout {
+    position: relative;
+  }
+  .toc {
+    position: absolute;
+    left: 0;
+    top: 2.75rem;
+    height: calc(100% - 2.75rem);
+    width: calc((100% - var(--prose)) / 2 - 2.5rem);
+    font-size: 0.78rem;
+  }
+  .toc > * {
+    position: sticky;
+    top: 5rem;
+  }
+  .toc-h {
+    color: var(--muted);
+    margin: 0 0 0.5rem;
+  }
+  .toc ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-left: 1px solid var(--line-2);
+    top: 6.75rem;
+  }
+  .toc li a {
+    display: block;
+    padding: 0.25rem 0 0.25rem 0.8rem;
+    color: var(--fg-dim);
+    line-height: 1.4;
+  }
+  .toc li a:hover {
+    color: var(--accent);
+    text-decoration: none;
+  }
+  @media (max-width: 1150px) {
+    .toc {
+      display: none;
+    }
+  }
+
+  .prose {
+    max-width: var(--prose);
+    margin: 0 auto;
+    padding-top: 1rem;
+  }
+  .prose :global(h2) {
+    font-family: var(--mono);
+    font-size: 1.3rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    margin: 2.75rem 0 0.75rem;
+    scroll-margin-top: 5rem;
+  }
+  .prose :global(h2)::before {
+    content: '## ';
+    color: var(--accent);
+    opacity: 0.7;
+  }
+  .prose :global(h3) {
+    font-family: var(--mono);
+    font-size: 1.05rem;
+    font-weight: 600;
+    margin: 2rem 0 0.5rem;
+    scroll-margin-top: 5rem;
+  }
+  .prose :global(p),
+  .prose :global(ul),
+  .prose :global(ol) {
+    margin: 0 0 1.15rem;
+  }
+  .prose :global(li) {
+    margin: 0.3rem 0;
+  }
+  .prose :global(li::marker) {
+    color: var(--muted);
+  }
+  .prose :global(strong) {
+    color: #fff;
+    font-weight: 600;
+  }
+  .prose :global(a) {
+    text-decoration: underline;
+    text-decoration-color: var(--accent-dim);
+    text-underline-offset: 3px;
+  }
+  .prose :global(a:hover) {
+    text-decoration-color: var(--accent);
+  }
+  .prose :global(blockquote) {
+    margin: 1.5rem 0;
+    padding: 0.2rem 0 0.2rem 1.1rem;
+    border-left: 2px solid var(--accent);
+    color: var(--fg-dim);
+  }
+  .prose :global(:not(pre) > code) {
+    font-family: var(--mono);
+    font-size: 0.86em;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    padding: 0.08em 0.35em;
+  }
+  .prose :global(pre) {
+    font-family: var(--mono);
+    font-size: 0.82rem;
+    line-height: 1.6;
+    padding: 1rem 1.15rem;
+    margin: 1.5rem 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow-x: auto;
+    background: var(--panel) !important;
+  }
+  .prose :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 1.5rem 0;
+    font-size: 0.9rem;
+    display: block;
+    overflow-x: auto;
+  }
+  .prose :global(th),
+  .prose :global(td) {
+    text-align: left;
+    padding: 0.5rem 0.9rem 0.5rem 0;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  .prose :global(th) {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .prose :global(td) {
+    font-variant-numeric: tabular-nums;
+  }
+  .prose :global(hr) {
+    border: 0;
+    border-top: 1px dashed var(--line-2);
+    margin: 2.5rem 0;
+  }
+  .prose :global(img) {
+    max-width: 100%;
+    height: auto;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+  }
+
+  .pager {
+    max-width: var(--prose);
+    margin: 4rem auto 0;
+    padding-top: 1.5rem;
+    border-top: 1px dashed var(--line-2);
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    font-size: 0.85rem;
+  }
+  .newer {
+    text-align: right;
+    margin-left: auto;
+  }
+</style>
