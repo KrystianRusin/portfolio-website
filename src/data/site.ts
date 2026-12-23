@@ -29,7 +29,7 @@ export const projects: Project[] = [
   {
     name: 'sts2-rl',
     summary:
-      'Distributed PPO training for Slay the Spire 2. Twenty Dockerized actors run headless games, a GPU inference server batches their decisions, and a Go gRPC coordinator groups rollouts into rounds and survives crashes without losing data. One transformer policy plays all five characters.',
+      'Distributed PPO training for Slay the Spire 2. Up to twenty Dockerized actors run headless games, a GPU inference server batches their decisions, and a Go gRPC coordinator groups rollouts into rounds and recovers from individual crashes. One transformer policy plays all five characters.',
     stack: ['Go', 'gRPC', 'Python', 'PyTorch', 'Docker', 'Prometheus', 'Grafana'],
     status: 'active',
     repo: 'https://github.com/KrystianRusin/Slay-The-Spire-RL',
