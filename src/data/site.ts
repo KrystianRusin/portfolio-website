@@ -34,7 +34,7 @@ export const projects: Project[] = [
     status: 'active',
     repo: 'https://github.com/KrystianRusin/Slay-The-Spire-RL',
     writeup: 'sts2-distributed-training',
-    metric: 'first-boss win rate ~25% → ~80%',
+    metric: 'first-boss win rate ~25% → ~74%',
   },
   {
     name: 'chip8-emu',
